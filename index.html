@@ -1,0 +1,972 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FaceSwap P2P Call - HP ke HP Avatar Video Call</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Font Inter -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- PeerJS untuk WebRTC P2P -->
+  <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+  <!-- Tailwind Custom Config -->
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          },
+          colors: {
+            neon: {
+              cyan: '#06b6d4',
+              purple: '#a855f7',
+              pink: '#ec4899',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    body {
+      background-color: #05050a;
+      color: #f8fafc;
+      overflow: hidden;
+      touch-action: manipulation;
+    }
+    .glass {
+      background: rgba(15, 23, 42, 0.65);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .glass-strong {
+      background: rgba(10, 12, 22, 0.85);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(168, 85, 247, 0.25);
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    .neon-ring {
+      box-shadow: 0 0 18px rgba(6, 182, 212, 0.35), 0 0 36px rgba(168, 85, 247, 0.2);
+    }
+    @keyframes pulse-ring {
+      0%, 100% { transform: scale(1); opacity: 0.9; }
+      50% { transform: scale(1.06); opacity: 0.5; }
+    }
+    .animate-pulse-ring {
+      animation: pulse-ring 2s infinite ease-in-out;
+    }
+  </style>
+</head>
+<body class="h-[100dvh] w-screen relative flex flex-col font-sans bg-slate-950 text-slate-100">
+
+  <!-- Hidden Raw Camera Video -->
+  <video id="rawVideo" class="hidden" autoplay playsinline muted></video>
+
+  <!-- FULL SCREEN REMOTE VIDEO VIEWER -->
+  <div id="remoteContainer" class="absolute inset-0 w-full h-full bg-gradient-to-br from-slate-950 via-[#0d1025] to-slate-950 flex items-center justify-center overflow-hidden z-0">
+    <video id="remoteVideo" class="w-full h-full object-cover hidden" autoplay playsinline></video>
+    
+    <!-- Placeholder saat belum terhubung -->
+    <div id="remotePlaceholder" class="flex flex-col items-center justify-center px-6 text-center max-w-sm">
+      <div class="w-24 h-24 rounded-full bg-gradient-to-tr from-cyan-500/20 to-purple-500/20 border border-cyan-400/30 flex items-center justify-center mb-5 neon-ring">
+        <svg class="w-11 h-11 text-cyan-300" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+        </svg>
+      </div>
+      <h2 class="text-xl font-bold bg-gradient-to-r from-cyan-300 to-purple-400 bg-clip-text text-transparent mb-2">
+        FaceSwap P2P Call
+      </h2>
+      <p class="text-sm text-slate-400 leading-relaxed">
+        Bagikan <span class="text-cyan-300 font-medium">ID Kamu</span> ke HP teman, atau masukkan ID tujuan di bawah untuk memulai panggilan video avatar real-time.
+      </p>
+      <div id="trackingNotice" class="mt-4 px-3 py-1.5 rounded-full text-[11px] bg-slate-800/80 border border-slate-700 text-slate-300">
+        Memuat pelacakan wajah...
+      </div>
+    </div>
+  </div>
+
+  <!-- TOP BAR OVERLAY -->
+  <header class="relative z-20 flex items-center justify-between px-4 pt-3 pb-2 pointer-events-none">
+    <!-- Status Badge -->
+    <div class="pointer-events-auto glass rounded-full px-3.5 py-1.5 flex items-center gap-2 shadow-lg">
+      <span id="statusDot" class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+      <span id="statusText" class="text-xs font-semibold tracking-wide text-slate-100">Siap</span>
+    </div>
+
+    <!-- Info Button -->
+    <button id="btnInfo" class="pointer-events-auto glass rounded-full px-3 py-1.5 flex items-center gap-1.5 text-xs font-medium text-cyan-300 hover:bg-white/10 active:scale-95 transition">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+      </svg>
+      <span>Info & Cara Tes</span>
+    </button>
+  </header>
+
+  <!-- DRAGGABLE PIP LOCAL PREVIEW CANVAS (Sender Processed Stream) -->
+  <div id="pipWrapper" class="absolute top-16 right-4 z-30 w-28 sm:w-32 aspect-[3/4] rounded-2xl overflow-hidden shadow-2xl border border-cyan-400/50 bg-slate-900 neon-ring touch-none cursor-grab active:cursor-grabbing">
+    <canvas id="localCanvas" class="w-full h-full object-cover"></canvas>
+    <div class="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between pointer-events-none">
+      <span class="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur text-[9px] font-medium text-cyan-300 truncate max-w-[75%]" id="pipEffectLabel">
+        Avatar Robot
+      </span>
+      <span id="pipFps" class="px-1 py-0.5 rounded bg-black/60 text-[9px] text-slate-300">--</span>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION -->
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full glass-strong text-xs font-medium text-cyan-200 shadow-xl opacity-0 pointer-events-none transition-all duration-300">
+    Pesan
+  </div>
+
+  <!-- INCOMING CALL MODAL -->
+  <div id="incomingModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-6">
+    <div class="glass-strong w-full max-w-xs rounded-3xl p-6 text-center neon-ring border border-purple-400/40">
+      <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-gradient-to-tr from-cyan-500 to-purple-600 flex items-center justify-center animate-pulse-ring">
+        <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/>
+        </svg>
+      </div>
+      <h3 class="text-lg font-bold text-white mb-1">Panggilan Masuk!</h3>
+      <p class="text-xs text-slate-300 mb-5">Dari ID: <span id="callerIdText" class="text-cyan-300 font-mono font-semibold">---</span></p>
+      <div class="flex items-center gap-3">
+        <button id="btnReject" class="flex-1 py-3 rounded-2xl bg-rose-600/90 hover:bg-rose-500 active:scale-95 text-white font-semibold text-sm transition">
+          Tolak
+        </button>
+        <button id="btnAccept" class="flex-1 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 font-semibold text-sm transition">
+          Terima
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- INFO & CARA TES MODAL -->
+  <div id="infoModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div class="glass-strong w-full max-w-md rounded-3xl p-5 max-h-[85vh] overflow-y-auto border border-cyan-400/30">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-bold text-cyan-300">Info & Cara Tes di 2 HP</h3>
+        <button id="btnCloseInfo" class="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-slate-300 hover:text-white">✕</button>
+      </div>
+      <div class="space-y-3 text-xs text-slate-300 leading-relaxed">
+        <div class="p-3 rounded-2xl bg-slate-900/70 border border-slate-700/60">
+          <p class="font-semibold text-white mb-1">1. Wajib HTTPS di HP</p>
+          <p>Browser Chrome/Safari di HP mewajibkan koneksi <b>HTTPS</b> agar izin kamera & mikrofon bisa dibuka. Upload file ini ke <b>Vercel, Netlify, atau GitHub Pages</b> lalu buka link-nya di kedua HP.</p>
+        </div>
+        <div class="p-3 rounded-2xl bg-slate-900/70 border border-slate-700/60">
+          <p class="font-semibold text-white mb-1">2. Cara Menghubungkan 2 HP</p>
+          <ul class="list-disc pl-4 space-y-1">
+            <li>Buka aplikasi di <b>HP A</b> dan <b>HP B</b>.</li>
+            <li>Salin <b>ID Kamu</b> dari HP B (contoh: <span class="font-mono text-cyan-300">CALL-4829</span>).</li>
+            <li>Di HP A, tempel ID tersebut ke kolom <b>Masukkan ID Tujuan</b> lalu tekan <b>Panggil</b>.</li>
+            <li>Di HP B, tekan <b>Terima</b> pada notifikasi panggilan masuk.</li>
+          </ul>
+        </div>
+        <div class="p-3 rounded-2xl bg-slate-900/70 border border-slate-700/60">
+          <p class="font-semibold text-white mb-1">3. Cara Kerja Avatar Real-Time</p>
+          <p>Kamera depan diproses langsung di HP pengirim menggunakan <b>MediaPipe Face Landmarker</b>. Hasil canvas digabung dengan suara mikrofon lalu dikirim langsung via <b>WebRTC (PeerJS)</b> tanpa server GPU.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- BOTTOM CONTROL DOCK -->
+  <footer class="mt-auto relative z-20 px-3 pb-4 pt-2 flex flex-col gap-2.5 bg-gradient-to-t from-black/95 via-black/75 to-transparent">
+
+    <!-- Effect Selector Pills (Horizontal Scroll) -->
+    <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 px-1">
+      <button data-effect="normal" class="effect-pill shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border border-white/15 bg-slate-900/70 text-slate-300 transition active:scale-95">
+        Kamera Asli
+      </button>
+      <button data-effect="cyber" class="effect-pill shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border border-white/15 bg-slate-900/70 text-slate-300 transition active:scale-95">
+        Topeng Cyber
+      </button>
+      <button data-effect="robot" class="effect-pill shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border border-cyan-400 bg-cyan-500/20 text-cyan-200 shadow-md transition active:scale-95">
+        Avatar Robot
+      </button>
+      <button data-effect="sticker" class="effect-pill shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border border-white/15 bg-slate-900/70 text-slate-300 transition active:scale-95">
+        Stiker Ekspresi
+      </button>
+    </div>
+
+    <!-- Connection & Controls Card -->
+    <div class="glass-strong rounded-3xl p-3 flex flex-col gap-2.5 shadow-2xl">
+      <!-- Row 1: ID Kamu + Copy + Quick Camera/Mic Controls -->
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-cyan-500/30 flex items-center gap-2 min-w-0">
+            <span class="text-[10px] uppercase tracking-wider text-slate-400 shrink-0">ID Kamu</span>
+            <span id="myPeerId" class="font-mono text-xs font-bold text-cyan-300 truncate">CALL-....</span>
+          </div>
+          <button id="btnCopyId" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 text-cyan-200 transition" title="Salin ID">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Mini Media Buttons -->
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="btnMic" class="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center text-slate-100 transition" title="Mic">
+            <svg id="iconMicOn" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"/>
+            </svg>
+            <svg id="iconMicOff" class="w-4 h-4 hidden text-rose-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" clip-rule="evenodd"/>
+              <path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/>
+            </svg>
+          </button>
+
+          <button id="btnSwitchCam" class="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center text-slate-100 transition" title="Ganti Kamera Depan/Belakang">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+            </svg>
+          </button>
+
+          <button id="btnMirror" class="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/40 hover:bg-cyan-500/30 active:scale-95 flex items-center justify-center text-cyan-200 transition" title="Flip/Mirror">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Row 2: Input ID Tujuan + Call/Hangup Button -->
+      <div class="flex items-center gap-2">
+        <input
+          id="targetPeerId"
+          type="text"
+          placeholder="Masukkan ID Tujuan (mis. CALL-4829)"
+          class="flex-1 min-w-0 px-3.5 py-2.5 rounded-2xl bg-slate-900/90 border border-slate-700 focus:border-cyan-400 focus:outline-none text-sm text-white placeholder-slate-500 font-mono uppercase"
+        />
+        <button id="btnCall" class="shrink-0 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-purple-600 hover:from-cyan-400 hover:to-purple-500 active:scale-95 text-white font-semibold text-sm shadow-lg transition flex items-center gap-1.5">
+          <span>Panggil</span>
+        </button>
+        <button id="btnHangup" class="hidden shrink-0 px-5 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-500 active:scale-95 text-white font-semibold text-sm shadow-lg transition">
+          Tutup
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- MAIN APPLICATION LOGIC -->
+  <script type="module">
+    // --- STATE ---
+    let currentEffect = 'robot'; // 'normal' | 'cyber' | 'robot' | 'sticker'
+    let facingMode = 'user';
+    let isMirrored = true;
+    let isMicMuted = false;
+
+    let rawStream = null;
+    let combinedStream = null;
+    let peer = null;
+    let currentCall = null;
+    let incomingCallObj = null;
+
+    // Tracking state
+    let faceLandmarker = null;
+    let useSimulatedTracking = false;
+    let smoothPose = {
+      cx: 0.5, cy: 0.45,
+      scale: 0.36,
+      roll: 0,
+      mouthOpen: 0.08,
+      leftBlink: 0,
+      rightBlink: 0
+    };
+    let lastVideoTime = -1;
+    let frameCount = 0;
+    let lastFpsTime = performance.now();
+
+    // --- DOM ELEMENTS ---
+    const rawVideo = document.getElementById('rawVideo');
+    const localCanvas = document.getElementById('localCanvas');
+    const ctx = localCanvas.getContext('2d');
+    const remoteVideo = document.getElementById('remoteVideo');
+    const remotePlaceholder = document.getElementById('remotePlaceholder');
+    const trackingNotice = document.getElementById('trackingNotice');
+    const pipEffectLabel = document.getElementById('pipEffectLabel');
+    const pipFps = document.getElementById('pipFps');
+
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const myPeerIdEl = document.getElementById('myPeerId');
+    const targetPeerIdInput = document.getElementById('targetPeerId');
+    const btnCall = document.getElementById('btnCall');
+    const btnHangup = document.getElementById('btnHangup');
+    const btnCopyId = document.getElementById('btnCopyId');
+    const btnMic = document.getElementById('btnMic');
+    const iconMicOn = document.getElementById('iconMicOn');
+    const iconMicOff = document.getElementById('iconMicOff');
+    const btnSwitchCam = document.getElementById('btnSwitchCam');
+    const btnMirror = document.getElementById('btnMirror');
+
+    const incomingModal = document.getElementById('incomingModal');
+    const callerIdText = document.getElementById('callerIdText');
+    const btnAccept = document.getElementById('btnAccept');
+    const btnReject = document.getElementById('btnReject');
+
+    const infoModal = document.getElementById('infoModal');
+    const btnInfo = document.getElementById('btnInfo');
+    const btnCloseInfo = document.getElementById('btnCloseInfo');
+    const toastEl = document.getElementById('toast');
+
+    // Canvas fixed internal resolution for stable 30fps mobile WebRTC streaming
+    localCanvas.width = 480;
+    localCanvas.height = 640;
+
+    // --- HELPER: TOAST & STATUS ---
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.remove('opacity-0', 'pointer-events-none');
+      toastEl.classList.add('opacity-100');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toastEl.classList.remove('opacity-100');
+        toastEl.classList.add('opacity-0', 'pointer-events-none');
+      }, 2600);
+    }
+
+    function setStatus(text, colorClass = 'bg-emerald-400') {
+      statusText.textContent = text;
+      statusDot.className = `w-2.5 h-2.5 rounded-full ${colorClass}`;
+    }
+
+    // --- HELPER: CLIPBOARD COPY (iFrame safe) ---
+    function copyTextFallback(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(`ID disalin: ${text}`);
+      } catch (err) {
+        showToast('Gagal menyalin ID');
+      }
+      document.body.removeChild(ta);
+    }
+
+    // --- 1. INIT MEDIAPIPE FACE LANDMARKER (with graceful fallback) ---
+    async function initFaceLandmarker() {
+      try {
+        const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+        const filesetResolver = await vision.FilesetResolver.forVisionTasks(
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+        );
+        faceLandmarker = await vision.FaceLandmarker.createFromOptions(filesetResolver, {
+          baseOptions: {
+            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+            delegate: 'GPU'
+          },
+          outputFaceBlendshapes: true,
+          runningMode: 'VIDEO',
+          numFaces: 1
+        });
+        useSimulatedTracking = false;
+        trackingNotice.textContent = 'MediaPipe Face Landmarker aktif';
+        trackingNotice.className = 'mt-4 px-3 py-1.5 rounded-full text-[11px] bg-emerald-500/15 border border-emerald-400/30 text-emerald-300';
+      } catch (err) {
+        console.warn('MediaPipe gagal dimuat, beralih ke mode simulasi:', err);
+        useSimulatedTracking = true;
+        trackingNotice.textContent = 'Mode Simulasi aktif (CDN/WebGL terbatas)';
+        trackingNotice.className = 'mt-4 px-3 py-1.5 rounded-full text-[11px] bg-amber-500/15 border border-amber-400/30 text-amber-300';
+      }
+    }
+
+    // --- 2. CAMERA & COMBINED CANVAS STREAM ---
+    async function startCamera() {
+      if (rawStream) {
+        rawStream.getTracks().forEach(t => t.stop());
+      }
+      try {
+        rawStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode, width: { ideal: 480 }, height: { ideal: 640 } },
+          audio: true
+        });
+        rawVideo.srcObject = rawStream;
+        await rawVideo.play();
+
+        // Sync mute state
+        rawStream.getAudioTracks().forEach(t => (t.enabled = !isMicMuted));
+
+        // Build combined stream: processed canvas video + real microphone audio
+        const canvasStream = localCanvas.captureStream(30);
+        const audioTracks = rawStream.getAudioTracks();
+        if (audioTracks.length > 0) {
+          canvasStream.addTrack(audioTracks[0]);
+        }
+        combinedStream = canvasStream;
+
+        // If already in a call, replace outgoing video track seamlessly
+        if (currentCall && currentCall.peerConnection) {
+          const newVideoTrack = canvasStream.getVideoTracks()[0];
+          const senders = currentCall.peerConnection.getSenders();
+          const videoSender = senders.find(s => s.track && s.track.kind === 'video');
+          if (videoSender && newVideoTrack) {
+            videoSender.replaceTrack(newVideoTrack);
+          }
+        }
+      } catch (err) {
+        console.error('Gagal mengakses kamera/mikrofon:', err);
+        showToast('Izin kamera/mikrofon ditolak atau butuh HTTPS');
+      }
+    }
+
+    // --- 3. RENDERING PIPELINE (60/30 FPS) ---
+    function lerp(a, b, t) {
+      return a + (b - a) * t;
+    }
+
+    function updateTracking() {
+      const now = performance.now();
+
+      if (faceLandmarker && !useSimulatedTracking && rawVideo.readyState >= 2) {
+        if (rawVideo.currentTime !== lastVideoTime) {
+          lastVideoTime = rawVideo.currentTime;
+          try {
+            const results = faceLandmarker.detectForVideo(rawVideo, now);
+            if (results.faceLandmarks && results.faceLandmarks.length > 0) {
+              const lm = results.faceLandmarks[0];
+              // Key landmarks: nose tip(1), left eye(33), right eye(263), upper lip(13), lower lip(14)
+              const leftEye = lm[33];
+              const rightEye = lm[263];
+              const nose = lm[1];
+              const upperLip = lm[13];
+              const lowerLip = lm[14];
+
+              const dx = rightEye.x - leftEye.x;
+              const dy = rightEye.y - leftEye.y;
+              const eyeDist = Math.hypot(dx, dy);
+              const roll = Math.atan2(dy, dx);
+              const mouthDist = Math.hypot(lowerLip.x - upperLip.x, lowerLip.y - upperLip.y);
+              const mouthRatio = Math.min(1, Math.max(0, (mouthDist / (eyeDist || 0.01)) * 2.2));
+
+              // Mirror X if needed for preview consistency
+              const targetX = isMirrored ? 1 - nose.x : nose.x;
+              const targetRoll = isMirrored ? -roll : roll;
+
+              smoothPose.cx = lerp(smoothPose.cx, targetX, 0.35);
+              smoothPose.cy = lerp(smoothPose.cy, nose.y, 0.35);
+              smoothPose.scale = lerp(smoothPose.scale, Math.max(0.24, Math.min(0.62, eyeDist * 2.3)), 0.3);
+              smoothPose.roll = lerp(smoothPose.roll, targetRoll, 0.35);
+              smoothPose.mouthOpen = lerp(smoothPose.mouthOpen, mouthRatio, 0.45);
+
+              if (results.faceBlendshapes && results.faceBlendshapes[0]) {
+                const cats = results.faceBlendshapes[0].categories;
+                const lb = cats.find(c => c.categoryName === 'eyeBlinkLeft')?.score || 0;
+                const rb = cats.find(c => c.categoryName === 'eyeBlinkRight')?.score || 0;
+                smoothPose.leftBlink = lerp(smoothPose.leftBlink, lb, 0.5);
+                smoothPose.rightBlink = lerp(smoothPose.rightBlink, rb, 0.5);
+              }
+            }
+          } catch (e) {
+            // Silent ignore frame error
+          }
+        }
+      } else {
+        // Simulated gentle breathing/blinking animation when MediaPipe unavailable
+        const t = now * 0.001;
+        smoothPose.cx = 0.5 + Math.sin(t * 0.8) * 0.025;
+        smoothPose.cy = 0.46 + Math.cos(t * 1.1) * 0.02;
+        smoothPose.roll = Math.sin(t * 0.6) * 0.06;
+        smoothPose.mouthOpen = 0.08 + Math.max(0, Math.sin(t * 2.5)) * 0.16;
+        const blinkPulse = Math.sin(t * 1.7) > 0.96 ? 1 : 0;
+        smoothPose.leftBlink = lerp(smoothPose.leftBlink, blinkPulse, 0.4);
+        smoothPose.rightBlink = lerp(smoothPose.rightBlink, blinkPulse, 0.4);
+      }
+    }
+
+    function drawStylizedBackground(w, h) {
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, '#090d1f');
+      grad.addColorStop(0.5, '#130c2e');
+      grad.addColorStop(1, '#061826');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle grid lines
+      ctx.strokeStyle = 'rgba(6, 182, 212, 0.08)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < w; x += 40) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.stroke();
+      }
+      for (let y = 0; y < h; y += 40) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+    }
+
+    function drawCyberMask(w, h) {
+      const cx = smoothPose.cx * w;
+      const cy = smoothPose.cy * h;
+      const r = smoothPose.scale * w * 0.52;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(smoothPose.roll);
+
+      // Semi-opaque dark visor overlay
+      ctx.fillStyle = 'rgba(6, 10, 25, 0.72)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.95, r * 1.25, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Neon wireframe outline
+      ctx.strokeStyle = '#06b6d4';
+      ctx.lineWidth = 3;
+      ctx.shadowColor = '#06b6d4';
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.95, r * 1.25, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Cyber mesh lines
+      ctx.strokeStyle = 'rgba(168, 85, 247, 0.7)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.9, -r * 0.2);
+      ctx.lineTo(r * 0.9, -r * 0.2);
+      ctx.moveTo(0, -r * 1.2);
+      ctx.lineTo(0, r * 1.2);
+      ctx.moveTo(-r * 0.65, r * 0.55);
+      ctx.lineTo(r * 0.65, r * 0.55);
+      ctx.stroke();
+
+      // Glowing cyber eyes
+      ctx.fillStyle = '#22d3ee';
+      const lScaleY = Math.max(0.15, 1 - smoothPose.leftBlink);
+      const rScaleY = Math.max(0.15, 1 - smoothPose.rightBlink);
+      ctx.fillRect(-r * 0.52, -r * 0.28 - (r * 0.1 * lScaleY) / 2, r * 0.36, r * 0.14 * lScaleY);
+      ctx.fillRect(r * 0.16, -r * 0.28 - (r * 0.1 * rScaleY) / 2, r * 0.36, r * 0.14 * rScaleY);
+
+      // Voice/jaw visualizer mouth
+      const mH = Math.max(6, r * 0.32 * smoothPose.mouthOpen);
+      ctx.fillStyle = '#a855f7';
+      ctx.fillRect(-r * 0.32, r * 0.45 - mH / 2, r * 0.64, mH);
+
+      ctx.restore();
+    }
+
+    function drawRobotAvatar(w, h) {
+      drawStylizedBackground(w, h);
+      const cx = smoothPose.cx * w;
+      const cy = smoothPose.cy * h;
+      const r = smoothPose.scale * w * 0.58;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(smoothPose.roll);
+
+      // Neck / shoulders silhouette
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.roundRect(-r * 0.45, r * 0.85, r * 0.9, r * 0.9, 20);
+      ctx.fill();
+
+      // Antenna
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.95);
+      ctx.lineTo(0, -r * 1.45);
+      ctx.stroke();
+      ctx.fillStyle = '#06b6d4';
+      ctx.shadowColor = '#06b6d4';
+      ctx.shadowBlur = 18;
+      ctx.beginPath();
+      ctx.arc(0, -r * 1.45, r * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // Side Ears
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.roundRect(-r * 1.18, -r * 0.25, r * 0.24, r * 0.55, 10);
+      ctx.roundRect(r * 0.94, -r * 0.25, r * 0.24, r * 0.55, 10);
+      ctx.fill();
+
+      // Metallic Robot Head
+      const headGrad = ctx.createLinearGradient(-r, -r, r, r);
+      headGrad.addColorStop(0, '#475569');
+      headGrad.addColorStop(0.5, '#1e293b');
+      headGrad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = headGrad;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(-r, -r * 0.95, r * 2, r * 1.9, r * 0.42);
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner Visor Screen
+      ctx.fillStyle = '#020617';
+      ctx.beginPath();
+      ctx.roundRect(-r * 0.8, -r * 0.58, r * 1.6, r * 1.15, r * 0.25);
+      ctx.fill();
+
+      // Glowing Eyes (blink-synced)
+      const lEyeH = Math.max(4, r * 0.28 * (1 - smoothPose.leftBlink));
+      const rEyeH = Math.max(4, r * 0.28 * (1 - smoothPose.rightBlink));
+      ctx.fillStyle = '#22d3ee';
+      ctx.shadowColor = '#22d3ee';
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.roundRect(-r * 0.52, -r * 0.22 - lEyeH / 2, r * 0.36, lEyeH, 10);
+      ctx.roundRect(r * 0.16, -r * 0.22 - rEyeH / 2, r * 0.36, rEyeH, 10);
+      ctx.fill();
+
+      // Digital Mouth (jaw-synced)
+      const mouthH = Math.max(8, r * 0.26 * smoothPose.mouthOpen);
+      ctx.fillStyle = '#c084fc';
+      ctx.shadowColor = '#a855f7';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.roundRect(-r * 0.38, r * 0.28 - mouthH / 2, r * 0.76, mouthH, 8);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function drawStickerAvatar(w, h) {
+      drawStylizedBackground(w, h);
+      const cx = smoothPose.cx * w;
+      const cy = smoothPose.cy * h;
+      const r = smoothPose.scale * w * 0.6;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(smoothPose.roll);
+
+      // Playful opaque round sticker face
+      ctx.fillStyle = '#fde047';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 10;
+      ctx.shadowColor = 'rgba(0,0,0,0.45)';
+      ctx.shadowBlur = 20;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Blush cheeks
+      ctx.fillStyle = 'rgba(244, 63, 94, 0.35)';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.5, r * 0.12, r * 0.2, r * 0.12, 0, 0, Math.PI * 2);
+      ctx.ellipse(r * 0.5, r * 0.12, r * 0.2, r * 0.12, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Eyes
+      ctx.fillStyle = '#1e293b';
+      const lEyeH = Math.max(4, r * 0.22 * (1 - smoothPose.leftBlink));
+      const rEyeH = Math.max(4, r * 0.22 * (1 - smoothPose.rightBlink));
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.34, -r * 0.2, r * 0.13, lEyeH * 0.6, 0, 0, Math.PI * 2);
+      ctx.ellipse(r * 0.34, -r * 0.2, r * 0.13, rEyeH * 0.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Expressive mouth
+      const openAmt = smoothPose.mouthOpen;
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      if (openAmt > 0.22) {
+        ctx.ellipse(0, r * 0.28, r * 0.28, r * 0.26 * openAmt, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fb7185';
+        ctx.beginPath();
+        ctx.arc(0, r * 0.34, r * 0.14, 0, Math.PI);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 8;
+        ctx.lineCap = 'round';
+        ctx.arc(0, r * 0.12, r * 0.32, 0.2 * Math.PI, 0.8 * Math.PI);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    function renderLoop() {
+      const w = localCanvas.width;
+      const h = localCanvas.height;
+
+      updateTracking();
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Draw video background for Normal & Cyber modes
+      if (currentEffect === 'normal' || currentEffect === 'cyber') {
+        if (rawVideo.readyState >= 2) {
+          ctx.save();
+          if (isMirrored) {
+            ctx.translate(w, 0);
+            ctx.scale(-1, 1);
+          }
+          // Cover crop drawing
+          const vRatio = rawVideo.videoWidth / rawVideo.videoHeight;
+          const cRatio = w / h;
+          let sx = 0, sy = 0, sw = rawVideo.videoWidth, sh = rawVideo.videoHeight;
+          if (vRatio > cRatio) {
+            sw = sh * cRatio;
+            sx = (rawVideo.videoWidth - sw) / 2;
+          } else {
+            sh = sw / cRatio;
+            sy = (rawVideo.videoHeight - sh) / 2;
+          }
+          ctx.drawImage(rawVideo, sx, sy, sw, sh, 0, 0, w, h);
+          ctx.restore();
+        } else {
+          drawStylizedBackground(w, h);
+        }
+      }
+
+      if (currentEffect === 'cyber') {
+        drawCyberMask(w, h);
+      } else if (currentEffect === 'robot') {
+        drawRobotAvatar(w, h);
+      } else if (currentEffect === 'sticker') {
+        drawStickerAvatar(w, h);
+      }
+
+      // FPS Counter
+      frameCount++;
+      const now = performance.now();
+      if (now - lastFpsTime >= 1000) {
+        pipFps.textContent = `${frameCount}fps`;
+        frameCount = 0;
+        lastFpsTime = now;
+      }
+
+      requestAnimationFrame(renderLoop);
+    }
+
+    // --- 4. PEERJS P2P VIDEO CALLING ---
+    function generateShortId() {
+      const num = Math.floor(1000 + Math.random() * 9000);
+      return `CALL-${num}`;
+    }
+
+    function initPeer() {
+      const myId = generateShortId();
+      peer = new Peer(myId);
+
+      peer.on('open', (id) => {
+        myPeerIdEl.textContent = id;
+        setStatus('Siap', 'bg-emerald-400');
+      });
+
+      peer.on('call', (call) => {
+        incomingCallObj = call;
+        callerIdText.textContent = call.peer;
+        setStatus('Panggilan Masuk!', 'bg-amber-400 animate-pulse');
+        incomingModal.classList.remove('hidden');
+        incomingModal.classList.add('flex');
+      });
+
+      peer.on('error', (err) => {
+        console.error('PeerJS error:', err);
+        showToast(`Koneksi error: ${err.type}`);
+        setStatus('Siap', 'bg-emerald-400');
+      });
+    }
+
+    function attachCallHandlers(call) {
+      currentCall = call;
+      btnCall.classList.add('hidden');
+      btnHangup.classList.remove('hidden');
+      setStatus('Menghubungkan...', 'bg-cyan-400 animate-pulse');
+
+      call.on('stream', (remoteStream) => {
+        remoteVideo.srcObject = remoteStream;
+        remoteVideo.classList.remove('hidden');
+        remotePlaceholder.classList.add('hidden');
+        setStatus('Terhubung', 'bg-emerald-400');
+        showToast('Panggilan video terhubung!');
+      });
+
+      call.on('close', () => {
+        endCallUI();
+        showToast('Panggilan berakhir');
+      });
+
+      call.on('error', () => {
+        endCallUI();
+        showToast('Panggilan terputus');
+      });
+    }
+
+    function endCallUI() {
+      if (currentCall) {
+        currentCall.close();
+        currentCall = null;
+      }
+      remoteVideo.srcObject = null;
+      remoteVideo.classList.add('hidden');
+      remotePlaceholder.classList.remove('hidden');
+      btnHangup.classList.add('hidden');
+      btnCall.classList.remove('hidden');
+      setStatus('Siap', 'bg-emerald-400');
+    }
+
+    // --- 5. UI EVENT LISTENERS ---
+    btnCopyId.addEventListener('click', () => {
+      copyTextFallback(myPeerIdEl.textContent);
+    });
+
+    btnCall.addEventListener('click', () => {
+      const targetId = targetPeerIdInput.value.trim().toUpperCase();
+      if (!targetId) {
+        showToast('Masukkan ID tujuan dulu!');
+        return;
+      }
+      if (!combinedStream) {
+        showToast('Kamera belum siap');
+        return;
+      }
+      setStatus('Menghubungkan...', 'bg-cyan-400 animate-pulse');
+      const call = peer.call(targetId, combinedStream);
+      if (call) attachCallHandlers(call);
+    });
+
+    btnHangup.addEventListener('click', endCallUI);
+
+    btnAccept.addEventListener('click', () => {
+      incomingModal.classList.add('hidden');
+      incomingModal.classList.remove('flex');
+      if (incomingCallObj && combinedStream) {
+        incomingCallObj.answer(combinedStream);
+        attachCallHandlers(incomingCallObj);
+        incomingCallObj = null;
+      }
+    });
+
+    btnReject.addEventListener('click', () => {
+      incomingModal.classList.add('hidden');
+      incomingModal.classList.remove('flex');
+      if (incomingCallObj) {
+        incomingCallObj.close();
+        incomingCallObj = null;
+      }
+      setStatus('Siap', 'bg-emerald-400');
+    });
+
+    btnMic.addEventListener('click', () => {
+      isMicMuted = !isMicMuted;
+      if (rawStream) {
+        rawStream.getAudioTracks().forEach(t => (t.enabled = !isMicMuted));
+      }
+      iconMicOn.classList.toggle('hidden', isMicMuted);
+      iconMicOff.classList.toggle('hidden', !isMicMuted);
+      showToast(isMicMuted ? 'Mikrofon dimatikan' : 'Mikrofon aktif');
+    });
+
+    btnSwitchCam.addEventListener('click', () => {
+      facingMode = facingMode === 'user' ? 'environment' : 'user';
+      isMirrored = facingMode === 'user';
+      startCamera();
+      showToast(facingMode === 'user' ? 'Kamera Depan' : 'Kamera Belakang');
+    });
+
+    btnMirror.addEventListener('click', () => {
+      isMirrored = !isMirrored;
+      btnMirror.classList.toggle('bg-cyan-500/20', isMirrored);
+      btnMirror.classList.toggle('border-cyan-400/40', isMirrored);
+      showToast(isMirrored ? 'Mirror aktif' : 'Mirror nonaktif');
+    });
+
+    // Effect Selector Pills
+    const effectPills = document.querySelectorAll('.effect-pill');
+    const effectLabels = {
+      normal: 'Kamera Asli',
+      cyber: 'Topeng Cyber',
+      robot: 'Avatar Robot',
+      sticker: 'Stiker Ekspresi'
+    };
+    effectPills.forEach(pill => {
+      pill.addEventListener('click', () => {
+        currentEffect = pill.dataset.effect;
+        pipEffectLabel.textContent = effectLabels[currentEffect];
+        effectPills.forEach(p => {
+          p.className = 'effect-pill shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border border-white/15 bg-slate-900/70 text-slate-300 transition active:scale-95';
+        });
+        pill.className = 'effect-pill shrink-0 px-3.5 py-2 rounded-full text-xs font-semibold border border-cyan-400 bg-cyan-500/20 text-cyan-200 shadow-md transition active:scale-95';
+      });
+    });
+
+    // Info Modal
+    btnInfo.addEventListener('click', () => {
+      infoModal.classList.remove('hidden');
+      infoModal.classList.add('flex');
+    });
+    btnCloseInfo.addEventListener('click', () => {
+      infoModal.classList.add('hidden');
+      infoModal.classList.remove('flex');
+    });
+
+    // Draggable PiP
+    const pip = document.getElementById('pipWrapper');
+    let dragging = false, offsetX = 0, offsetY = 0;
+    function startDrag(clientX, clientY) {
+      dragging = true;
+      const rect = pip.getBoundingClientRect();
+      offsetX = clientX - rect.left;
+      offsetY = clientY - rect.top;
+    }
+    function moveDrag(clientX, clientY) {
+      if (!dragging) return;
+      const maxX = window.innerWidth - pip.offsetWidth - 8;
+      const maxY = window.innerHeight - pip.offsetHeight - 160;
+      const x = Math.max(8, Math.min(maxX, clientX - offsetX));
+      const y = Math.max(56, Math.min(maxY, clientY - offsetY));
+      pip.style.left = `${x}px`;
+      pip.style.top = `${y}px`;
+      pip.style.right = 'auto';
+    }
+    pip.addEventListener('mousedown', e => startDrag(e.clientX, e.clientY));
+    window.addEventListener('mousemove', e => moveDrag(e.clientX, e.clientY));
+    window.addEventListener('mouseup', () => dragging = false);
+    pip.addEventListener('touchstart', e => {
+      const t = e.touches[0];
+      startDrag(t.clientX, t.clientY);
+    }, { passive: true });
+    window.addEventListener('touchmove', e => {
+      if (!dragging) return;
+      const t = e.touches[0];
+      moveDrag(t.clientX, t.clientY);
+    }, { passive: true });
+    window.addEventListener('touchend', () => dragging = false);
+
+    // --- BOOTSTRAP ---
+    window.addEventListener('DOMContentLoaded', async () => {
+      initPeer();
+      await startCamera();
+      initFaceLandmarker();
+      renderLoop();
+    });
+  </script>
+</body>
+</html>
